@@ -578,7 +578,10 @@ class WorkerPay(tk.Tk):
                     cols = [str(c['name']) for c in self.db.execute(
                         'PRAGMA index_info("' + str(idx['name']).replace('"', '""') + '")'
                     ).fetchall()]
-                    if cols == ['employee_id', 'plot_no']:
+                    # Legacy databases may have the same two-column UNIQUE
+                    # constraint in either column order. Plot/place labels are
+                    # descriptive only, so remove every such uniqueness rule.
+                    if len(cols) == 2 and set(cols) == {'employee_id', 'plot_no'}:
                         unique_plot_name = True
                         break
             if unique_plot_name:
@@ -596,6 +599,15 @@ class WorkerPay(tk.Tk):
                 self.db.execute('DROP TABLE plots')
                 self.db.execute('ALTER TABLE plots_without_name_unique RENAME TO plots')
                 self.db.commit()
+                # Fail clearly during startup rather than silently retaining a
+                # legacy constraint that blocks repeated labels such as N/A.
+                for idx in self.db.execute('PRAGMA index_list(plots)').fetchall():
+                    if int(idx['unique']):
+                        cols = [str(c['name']) for c in self.db.execute(
+                            'PRAGMA index_info("' + str(idx['name']).replace('"', '""') + '")'
+                        ).fetchall()]
+                        if len(cols) == 2 and set(cols) == {'employee_id', 'plot_no'}:
+                            raise RuntimeError('Could not remove the legacy unique plot/place-name constraint.')
         self.db.execute('PRAGMA foreign_keys=ON')
         ec = self.columns('employees')
         if 'emp_number' not in ec:
